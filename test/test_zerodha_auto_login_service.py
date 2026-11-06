@@ -31,6 +31,8 @@ def configured(monkeypatch, tmp_path):
     audit = tmp_path / "broker-auth.jsonl"
     audit.touch()
     monkeypatch.setattr(service, "AUDIT_PATH", audit)
+    monkeypatch.setattr(service, "begin_broker_login", lambda *args, **kwargs: None)
+    monkeypatch.setattr(service, "end_broker_login", lambda: None)
     for key, value in {
         "ZERODHA_AUTO_LOGIN_ENABLED": "true",
         "ZERODHA_AUTO_LOGIN_TOKEN": "job-token",
@@ -162,6 +164,26 @@ def test_concurrent_attempt_is_rejected_without_a_second_login(configured, monke
     assert status == 409
     assert payload["status"] == "error"
     assert _records(configured)[-1]["reason"] == "login_in_progress"
+
+def test_manual_login_slot_blocks_scheduled_login(configured, monkeypatch):
+    from utils.auth_utils import begin_broker_login, end_broker_login
+    from utils.broker_keys import hold_login_slot, login_slot_held, release_login_slot
+
+    monkeypatch.setattr(service, "begin_broker_login", begin_broker_login)
+    monkeypatch.setattr(service, "end_broker_login", end_broker_login)
+    monkeypatch.setattr(
+        service, "obtain_request_token", lambda *_: pytest.fail("busy slot reached Kite")
+    )
+    holder = hold_login_slot("zerodha", exclusive=True)
+    try:
+        payload, status = _call({"Authorization": "Bearer job-token"})
+        assert status == 409
+        assert payload["status"] == "error"
+        assert _records(configured)[-1]["reason"] == "broker_login_unavailable"
+        assert login_slot_held(holder)
+    finally:
+        release_login_slot(holder)
+
 
 
 def test_persists_only_profile_verified_access_token(configured, monkeypatch):

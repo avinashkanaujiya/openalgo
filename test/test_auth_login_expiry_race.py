@@ -45,7 +45,7 @@ def test_expiry_cannot_overwrite_concurrent_broker_login(monkeypatch):
     monkeypatch.setattr(auth_db, "log_login_attempt", lambda **_kwargs: None)
     monkeypatch.setattr(auth_db, "clear_user_sessions", lambda *_: state.update(fresh=False))
     monkeypatch.setattr(socketio, "emit", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(auth_utils, "get_session_expiry_time", lambda: timedelta(days=1))
+    monkeypatch.setattr(auth_utils, "get_session_expiry_time", lambda broker: timedelta(days=1))
     monkeypatch.setattr(auth_utils, "set_session_login_time", lambda: None)
     monkeypatch.setattr(auth_utils, "get_real_ip", lambda: "127.0.0.1")
     monkeypatch.setattr(auth_utils, "should_download_master_contract", lambda _: (True, "test"))

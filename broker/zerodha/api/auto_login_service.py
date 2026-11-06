@@ -19,7 +19,8 @@ from flask import request, session
 from broker.zerodha.api.auth_api import authenticate_broker
 from broker.zerodha.api.auto_login import AutoLoginError, obtain_request_token
 from database.auth_db import get_auth_token
-from utils.auth_utils import handle_auth_success
+from utils.auth_utils import begin_broker_login, end_broker_login, handle_auth_success
+from utils.broker_keys import BrokerKeysRefused
 from utils.config import (
     build_external_url,
     get_broker_api_key,
@@ -490,6 +491,15 @@ def execute_auto_login():
     locked = _LOGIN_LOCK.acquire(blocking=False)
     if locked:
         try:
+            try:
+                begin_broker_login("zerodha", exclusive=True)
+            except BrokerKeysRefused:
+                raise _LoginResult(
+                    409,
+                    "broker_login_unavailable",
+                    error="broker_login_unavailable",
+                    message="Zerodha login is unavailable. Check Broker Configuration or wait for the current login to finish.",
+                ) from None
             payload, status, reason, outcome, error, state = _run_login()
         except _LoginResult as result:
             payload = {"status": "error", "message": result.message}
@@ -500,6 +510,8 @@ def execute_auto_login():
             payload = {"status": "error", "message": "Authentication failed."}
             status, reason, outcome, error = 500, "internal_error", "failure", "internal_error"
             state = {"auth_changed": "unknown"}
+        finally:
+            end_broker_login()
     else:
         payload = {"status": "error", "message": "Authentication already in progress."}
         status, reason, outcome, error = 409, "login_in_progress", "rejected", "concurrency"
