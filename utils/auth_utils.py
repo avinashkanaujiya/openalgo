@@ -618,13 +618,20 @@ def _refused_login(refused, broker):
     return redirect(login_error_address(code, broker))
 
 
-def handle_auth_success(auth_token, user_session_key, broker, feed_token=None, user_id=None):
-    """Register a broker session and save its token atomically versus expiry."""
+def handle_auth_success(
+    auth_token, user_session_key, broker, feed_token=None, user_id=None, *, register_browser_session=True
+):
+    """Save broker authentication; scheduled refreshes do not register a browser."""
     with broker_auth_locks.hold(user_session_key):
-        return _handle_auth_success(auth_token, user_session_key, broker, feed_token, user_id)
+        return _handle_auth_success(
+            auth_token, user_session_key, broker, feed_token, user_id,
+            register_browser_session=register_browser_session,
+        )
 
 
-def _handle_auth_success(auth_token, user_session_key, broker, feed_token=None, user_id=None):
+def _handle_auth_success(
+    auth_token, user_session_key, broker, feed_token=None, user_id=None, *, register_browser_session=True
+):
     """
     Handles common tasks after successful authentication.
     - Refuses to store a login that may not commit (_commit_refusal)
@@ -740,27 +747,30 @@ def _handle_auth_success(auth_token, user_session_key, broker, feed_token=None, 
         except Exception:
             logger.exception(f"Could not finish the switch to {broker}")
 
-    # Register active session for multi-device tracking
-    import secrets
-    session_id = secrets.token_hex(32)
-    session["session_id"] = session_id  # Store in cookie for logout cleanup
+    if register_browser_session:
+        # Only browser logins consume a slot in the device-session registry.
+        import secrets
 
-    from database.auth_db import get_active_sessions, register_session
-    register_session(
-        username=user_session_key,
-        session_id=session_id,
-        device_info=request.headers.get("User-Agent", "")[:500],
-        ip_address=get_real_ip(),
-        broker=broker,
-    )
+        session_id = secrets.token_hex(32)
+        session["session_id"] = session_id
 
-    # Emit session count update via SocketIO (event-driven, no polling)
-    from extensions import socketio
-    active = get_active_sessions(user_session_key)
-    socketio.emit("active_sessions_update", {
-        "count": len(active),
-        "sessions": active,
-    })
+        from database.auth_db import get_active_sessions, register_session
+
+        register_session(
+            username=user_session_key,
+            session_id=session_id,
+            device_info=request.headers.get("User-Agent", "")[:500],
+            ip_address=get_real_ip(),
+            broker=broker,
+        )
+
+        from extensions import socketio
+
+        active = get_active_sessions(user_session_key)
+        socketio.emit("active_sessions_update", {
+            "count": len(active),
+            "sessions": active,
+        })
 
     logger.info(f"User {user_session_key} logged in successfully with broker {broker}")
 

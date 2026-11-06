@@ -241,7 +241,9 @@ def _persist_auth(auth_token, username, broker):
     session["user"] = username
     request.environ["HTTP_ACCEPT"] = "application/json"
     try:
-        result = handle_auth_success(auth_token, username, broker)
+        result = handle_auth_success(
+            auth_token, username, broker, register_browser_session=False
+        )
     except Exception:
         session.clear()
         raise

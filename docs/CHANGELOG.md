@@ -12,6 +12,8 @@ fix, live in [docs/releases](releases/).
   Zerodha login, session-expiry serialization and actual option trade timestamps.
 - Scheduled login now shares the release's broker-login slot, so an in-progress
   manual login blocks it instead of allowing competing token publication.
+- Scheduled authentication refreshes no longer register a browser device or
+  evict an existing device when all five browser-session slots are occupied.
 - Repository update only: database migrations and a container restart remain
   required before deployment. Existing root-container and Windows auto-login
   compatibility limitations are unchanged.

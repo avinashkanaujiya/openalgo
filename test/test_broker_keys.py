@@ -3792,3 +3792,28 @@ def test_only_a_browser_on_a_broker_is_held_to_it(stores):
         before_broker_login = auth_db.get_auth_token(USER)
 
     assert outside == api_request == before_broker_login == "tok"
+
+
+def test_scheduled_login_preserves_five_existing_devices(stores, environment, commit):
+    from broker.zerodha.api.auto_login_service import _persist_auth
+    from utils.auth_utils import begin_broker_login, end_broker_login
+
+    environment.write(ENV_ZERODHA)
+    _logged_in("zerodha")
+    for index in range(4):
+        auth_db.register_session(
+            USER, f"device-{index}", ip_address=f"192.0.2.{index + 1}", broker="zerodha"
+        )
+    before = {row.session_id for row in auth_db.ActiveSession.query.all()}
+    assert len(before) == 5
+    with _app().test_request_context(
+        "/auth/broker/zerodha-auto-login", method="POST", headers={"Accept": "application/json"}
+    ):
+        try:
+            begin_broker_login("zerodha", exclusive=True)
+            assert _persist_auth("refreshed-token", USER, "zerodha")
+        finally:
+            end_broker_login()
+    assert {row.session_id for row in auth_db.ActiveSession.query.all()} == before
+    row = auth_db.Auth.query.filter_by(name=USER).one()
+    assert auth_db.decrypt_token(row.auth) == "refreshed-token"
