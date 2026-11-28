@@ -725,6 +725,10 @@ class ZerodhaWebSocketAdapter(BaseBrokerWebSocketAdapter):
                 transformed["oi"] = tick["open_interest"]
                 transformed["open_interest"] = tick["open_interest"]
 
+            for field in ("last_trade_time", "exchange_timestamp"):
+                if field in tick:
+                    transformed[field] = tick[field]
+
             # Add depth data for full mode
             if mode == "full" and "depth" in tick:
                 depth = tick["depth"]
