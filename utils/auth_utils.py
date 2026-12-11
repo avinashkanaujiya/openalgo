@@ -2,7 +2,7 @@ import importlib
 import os
 import re
 import time
-from datetime import datetime, date
+from datetime import date, datetime
 from threading import Thread
 
 import pytz
@@ -10,7 +10,6 @@ from flask import current_app as app
 from flask import g, jsonify, redirect, request, session, url_for
 
 from database.auth_db import get_feed_token as db_get_feed_token
-from utils.ip_helper import get_real_ip
 from database.auth_db import upsert_auth
 from database.master_contract_status_db import (
     check_if_ready,
@@ -25,8 +24,14 @@ from database.master_contract_status_db import (
 from utils import real_threading
 from utils.constants import CRYPTO_BROKERS
 from utils.db_sessions import releases_scoped_sessions
+from utils.ip_helper import get_real_ip
 from utils.logging import get_logger
-from utils.session import get_session_expiry_time, mark_signed_in, set_session_login_time
+from utils.session import (
+    broker_auth_locks,
+    get_session_expiry_time,
+    mark_signed_in,
+    set_session_login_time,
+)
 
 logger = get_logger(__name__)
 
@@ -826,7 +831,20 @@ def _refused_login(refused, broker):
     return redirect(login_error_address(code, broker))
 
 
-def handle_auth_success(auth_token, user_session_key, broker, feed_token=None, user_id=None):
+def handle_auth_success(
+    auth_token, user_session_key, broker, feed_token=None, user_id=None, *, register_browser_session=True
+):
+    """Save broker authentication; scheduled refreshes do not register a browser."""
+    with broker_auth_locks.hold(user_session_key):
+        return _handle_auth_success(
+            auth_token, user_session_key, broker, feed_token, user_id,
+            register_browser_session=register_browser_session,
+        )
+
+
+def _handle_auth_success(
+    auth_token, user_session_key, broker, feed_token=None, user_id=None, *, register_browser_session=True
+):
     """
     Handles common tasks after successful authentication.
     - Refuses to store a login that may not commit (_commit_refusal)
@@ -942,27 +960,30 @@ def handle_auth_success(auth_token, user_session_key, broker, feed_token=None, u
         except Exception:
             logger.exception(f"Could not finish the switch to {broker}")
 
-    # Register active session for multi-device tracking
-    import secrets
-    session_id = secrets.token_hex(32)
-    session["session_id"] = session_id  # Store in cookie for logout cleanup
+    if register_browser_session:
+        # Only browser logins consume a slot in the device-session registry.
+        import secrets
 
-    from database.auth_db import register_session, get_active_sessions
-    register_session(
-        username=user_session_key,
-        session_id=session_id,
-        device_info=request.headers.get("User-Agent", "")[:500],
-        ip_address=get_real_ip(),
-        broker=broker,
-    )
+        session_id = secrets.token_hex(32)
+        session["session_id"] = session_id
 
-    # Emit session count update via SocketIO (event-driven, no polling)
-    from extensions import socketio
-    active = get_active_sessions(user_session_key)
-    socketio.emit("active_sessions_update", {
-        "count": len(active),
-        "sessions": active,
-    })
+        from database.auth_db import get_active_sessions, register_session
+
+        register_session(
+            username=user_session_key,
+            session_id=session_id,
+            device_info=request.headers.get("User-Agent", "")[:500],
+            ip_address=get_real_ip(),
+            broker=broker,
+        )
+
+        from extensions import socketio
+
+        active = get_active_sessions(user_session_key)
+        socketio.emit("active_sessions_update", {
+            "count": len(active),
+            "sessions": active,
+        })
 
     logger.info(f"User {user_session_key} logged in successfully with broker {broker}")
 

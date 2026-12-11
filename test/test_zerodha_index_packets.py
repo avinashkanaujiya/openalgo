@@ -86,3 +86,21 @@ def test_regular_quote_packet_still_uses_quote_layout(ws):
     assert tick["mode"] == ws.MODE_QUOTE
     assert tick["volume"] == 5000
     assert tick["ohlc"] == {"open": 1490.0, "high": 1510.0, "low": 1480.0, "close": 1495.0}
+
+
+def test_regular_full_packet_preserves_trade_time_and_open_interest(ws, monkeypatch):
+    from broker.zerodha.streaming import zerodha_adapter
+
+    monkeypatch.setattr(zerodha_adapter, "_EXCHANGE_TIMESTAMP_SECONDS", True)
+
+    packet = bytearray(184)
+    struct.pack_into(">II", packet, 0, 123, 10000)
+    struct.pack_into(">5I", packet, 44, EXCHANGE_TS - 25, 123456, 130000, 110000, EXCHANGE_TS)
+    struct.pack_into(">I", packet, 180, 7)
+    tick = ws._parse_packet(bytes(packet))
+    adapter = object.__new__(zerodha_adapter.ZerodhaWebSocketAdapter)
+    data = adapter._transform_regular_tick(tick, "OPTION", "NFO", "full")
+    assert data["oi"] == 123456
+    assert data["last_trade_time"] == EXCHANGE_TS - 25
+    assert data["exchange_timestamp"] == EXCHANGE_TS
+    assert data["ltt"] == (EXCHANGE_TS - 25) * 1000

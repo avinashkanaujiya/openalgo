@@ -26,6 +26,7 @@ from .zerodha_websocket import ZerodhaWebSocket
 # without patching anything, and asking its patcher for an original there
 # builds a second copy of the threading module.
 _real_threading = _runtime.original("threading")
+_EXCHANGE_TIMESTAMP_SECONDS = os.getenv("ZERODHA_EXCHANGE_TIMESTAMP_SECONDS") == "1"
 
 
 class ZerodhaWebSocketAdapter(BaseBrokerWebSocketAdapter):
@@ -578,7 +579,7 @@ class ZerodhaWebSocketAdapter(BaseBrokerWebSocketAdapter):
         if ltt is not None:
             fields["ltt"] = ltt
         if exchange_ts is not None:
-            fields["exchange_timestamp"] = exchange_ts
+            fields["exchange_timestamp"] = exchange_ts // 1000 if _EXCHANGE_TIMESTAMP_SECONDS else exchange_ts
         return fields
 
     def _ltp_fanout_tick(self, transformed_tick: dict, symbol: str, data_exchange: str) -> dict:
@@ -741,6 +742,9 @@ class ZerodhaWebSocketAdapter(BaseBrokerWebSocketAdapter):
             if "open_interest" in tick:
                 transformed["oi"] = tick["open_interest"]
                 transformed["open_interest"] = tick["open_interest"]
+
+            if "last_trade_time" in tick:
+                transformed["last_trade_time"] = tick["last_trade_time"]
 
             # Add depth data for full mode
             if mode == "full" and "depth" in tick:
